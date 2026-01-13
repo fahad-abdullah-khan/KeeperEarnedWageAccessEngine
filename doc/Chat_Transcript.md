@@ -265,6 +265,15 @@ Build a C# Console Application for the Keeper Earned Wage Access (EWA) engine wi
 - ✅ Test confirms that balance updates are handled correctly in concurrent scenarios
 - ✅ Test results show proper handling of race conditions where multiple threads read the same initial balance
 
+### Concurrency Fix Implementation (Latest)
+- ✅ Implemented user-specific locking mechanism in `EwaPayoutService.cs`
+- ✅ Added `ConcurrentDictionary<int, SemaphoreSlim>` for per-user locks
+- ✅ Ensures sequential processing for same user while allowing concurrent processing for different users
+- ✅ All balance operations are now protected by user-specific locks
+- ✅ Created comprehensive concurrency test suite (6 tests) to verify locking behavior
+- ✅ Tests verify sequential processing, correct final balances, and predictable transaction ordering
+- ✅ All concurrency tests moved to dedicated file `EwaPayoutServiceConcurrencyTests.cs` for maintainability
+
 **User Request 9: Web API Implementation**
 - Create a new Web API project with "get balance" and "update balance" endpoints
 - Include validation and logging
@@ -307,6 +316,8 @@ Build a C# Console Application for the Keeper Earned Wage Access (EWA) engine wi
 ✅ Repository methods made async for thread safety
 ✅ BalanceService removed, using EwaPayoutService directly
 ✅ Concurrent test verifies ordering and final balance
+✅ Concurrency tests organized into separate file (`EwaPayoutServiceConcurrencyTests.cs`)
+✅ Documentation updated to reflect test organization
 ✅ All requirements met
 
 ---
@@ -421,3 +432,61 @@ All documentation has been updated to reflect:
 - Updated architecture and project structure
 
 All documentation files are now synchronized with the current codebase state.
+
+---
+
+**User Request 15: Organize Concurrency Tests into Separate File**
+- Move all concurrency tests from `EwaPayoutServiceTests.cs` to a new separate file `EwaPayoutServiceConcurrencyTests.cs` for better maintainability
+- Ensure all concurrency tests are properly organized in the new file
+- Update documentation to reflect the new test organization
+
+**Implementation Completed:**
+1. ✅ **Created `EwaPayoutServiceConcurrencyTests.cs`**
+   - New dedicated test class for all concurrency-related tests
+   - Same structure as original test class with constructor and setup
+   - All 6 concurrency tests moved:
+     - `RequestPayoutAsync_SingleUser_MultipleBalanceUpdates_ProcessesSequentiallyWithLocking`
+     - `RequestPayoutAsync_ConcurrentRequests_VerifiesOrderingAndFinalBalance`
+     - `RequestPayoutAsync_ConcurrentRequests_SameUser_ProcessesSequentially`
+     - `RequestPayoutAsync_ConcurrentRequests_ExceedsBalance_SomeFailCorrectly`
+     - `RequestPayoutAsync_ConcurrentRequests_DifferentUsers_ProcessConcurrently`
+     - `RequestPayoutAsync_MultipleFinancialTransactions_ProcessesInOrderWithTracking`
+   - Uses `[Collection("Sequential")]` attribute for test isolation
+   - All tests maintain their original functionality and assertions
+
+2. ✅ **Updated `EwaPayoutServiceTests.cs`**
+   - Removed all concurrency tests (both `#region Concurrency Tests` sections)
+   - File now focuses on non-concurrency tests (normal cases, edge cases, exception handling)
+   - Streamlined and more maintainable
+
+3. ✅ **Updated `CONCURRENCY_FIX_SUMMARY.md`**
+   - Changed status from "ready for implementation" to "IMPLEMENTATION COMPLETE"
+   - Updated all sections to reflect completed implementation
+   - Added section with commands to run concurrency tests
+   - Documented all 6 concurrency tests
+   - Updated success criteria to show all are met
+   - Added test organization details
+
+**Benefits of Test Organization:**
+- ✅ Better maintainability: Concurrency tests are isolated in their own file
+- ✅ Easier to find and update concurrency-related tests
+- ✅ Original test file is cleaner and more focused
+- ✅ Clear separation of concerns between test types
+- ✅ Easier to run only concurrency tests using test filters
+
+**Commands for Running Concurrency Tests:**
+```powershell
+# Run all concurrency tests
+dotnet test "KeeperEarnedWageAccessEngine-main\KeeperEarnedWageAccessEngine.Tests\KeeperEarnedWageAccessEngine.Tests.csproj" --filter "FullyQualifiedName~EwaPayoutServiceConcurrencyTests" --verbosity normal
+
+# Shorter filter pattern
+dotnet test "KeeperEarnedWageAccessEngine-main\KeeperEarnedWageAccessEngine.Tests\KeeperEarnedWageAccessEngine.Tests.csproj" --filter "FullyQualifiedName~ConcurrencyTests" --verbosity normal
+```
+
+**Files Modified:**
+- ✅ `KeeperEarnedWageAccessEngine.Tests/EwaPayoutServiceConcurrencyTests.cs` (NEW)
+- ✅ `KeeperEarnedWageAccessEngine.Tests/EwaPayoutServiceTests.cs` (UPDATED - concurrency tests removed)
+- ✅ `doc/CONCURRENCY_FIX_SUMMARY.md` (UPDATED - implementation status and test commands)
+
+**Summary:**
+All concurrency tests have been successfully moved to a dedicated file for better organization and maintainability. The original test file is now cleaner and more focused. Documentation has been updated to reflect the new structure and includes commands for running the concurrency tests.

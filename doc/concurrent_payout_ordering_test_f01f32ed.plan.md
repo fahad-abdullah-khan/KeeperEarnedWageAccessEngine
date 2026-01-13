@@ -1,36 +1,42 @@
 ---
 name: Concurrent Payout Ordering Test
-overview: Create a unit test that simulates 5 concurrent threads calling RequestPayoutAsync for the same user simultaneously, verifying that balance updates occur in the order requests were sent and that the final balance matches the expected sequential result.
+overview: Create a unit test that simulates 5 concurrent threads calling RequestPayoutAsync for the same user simultaneously, verifying that balance updates occur sequentially (with user-specific locking) and that the final balance matches the expected sequential result.
 todos:
+  - id: implement_user_specific_locking
+    content: Implement user-specific locking in EwaPayoutService using SemaphoreSlim per user to ensure sequential processing for concurrent requests targeting the same user
+    status: pending
+    priority: critical
   - id: create_test_method
     content: Create test method RequestPayoutAsync_ConcurrentRequests_VerifiesOrderingAndFinalBalance in EwaPayoutServiceTests.cs
-    status: completed
+    status: pending
+    dependencies:
+      - implement_user_specific_locking
   - id: setup_concurrent_tasks
-    content: Set up 5 concurrent tasks with different payout amounts (e.g., $100, $200, $300, $400, $500) that start simultaneously
-    status: completed
+    content: Set up 5 concurrent tasks with different payout amounts (e.g., $100, $150, $200, $250, $300) that start simultaneously
+    status: pending
     dependencies:
       - create_test_method
   - id: track_ordering
     content: Implement tracking mechanism for initiation order and completion order using thread-safe collections
-    status: completed
+    status: pending
     dependencies:
       - setup_concurrent_tasks
-  - id: verify_final_balance
-    content: Calculate and verify final balance matches expected result (initial - sum of successful withdrawals)
-    status: completed
-    dependencies:
-      - setup_concurrent_tasks
-  - id: verify_ordering
-    content: Add assertions to verify that balance updates occurred in the order requests were sent (if determinable)
-    status: completed
+  - id: verify_sequential_processing
+    content: Add assertions to verify that requests for the same user complete in the order they were initiated (sequential processing)
+    status: pending
     dependencies:
       - track_ordering
-      - verify_final_balance
-  - id: handle_race_conditions
-    content: Document and handle race condition scenarios where ordering cannot be strictly verified
-    status: completed
+  - id: verify_final_balance
+    content: Calculate and verify final balance matches expected result exactly (initial - sum of successful withdrawals)
+    status: pending
     dependencies:
-      - verify_ordering
+      - setup_concurrent_tasks
+  - id: verify_no_race_conditions
+    content: Verify that all requests see correct balance after previous requests complete (no race conditions)
+    status: pending
+    dependencies:
+      - verify_sequential_processing
+      - verify_final_balance
 ---
 
 # Concurrent Payout Ordering Test
@@ -65,18 +71,31 @@ Create a unit test in `EwaPayoutServiceTests.cs` that simulates 5 concurrent thr
 
 ### Key Considerations
 
-**Race Condition Note**: The current `RequestPayoutAsync` implementation has a potential race condition:
+**CRITICAL: User-Specific Locking Required**
 
-- Multiple threads may read the same initial balance
-- All may pass the "sufficient balance" check
+The current `RequestPayoutAsync` implementation has a **critical race condition** that MUST be fixed:
+
+- Multiple threads may read the same initial balance simultaneously
+- All may pass the "sufficient balance" check based on stale data
 - All may update, with the last update overwriting previous ones
+- **Result: Incorrect final balance, data corruption**
+
+**Solution: Implement User-Specific Locking**
+
+For concurrent balance updates for the **same user**, operations MUST be **sequentially processed**:
+
+1. **User-Specific Lock**: Each user ID must have its own lock (SemaphoreSlim)
+2. **Sequential Processing**: Concurrent requests for the same user must wait for previous requests to complete
+3. **Read-Modify-Write Atomicity**: The entire read-check-calculate-update cycle must be atomic per user
+4. **Different Users Can Process Concurrently**: Locks are per-user, so different users don't block each other
 
 **Test Verification Points**:
 
 1. All requests complete without exceptions
-2. Final balance is calculated correctly (initial - sum of successful withdrawals)
-3. Track completion order vs initiation order
-4. Verify that successful requests reflect sequential processing
+2. **Sequential Processing**: Requests for the same user complete in the order they were initiated
+3. **Correct Final Balance**: Final balance = initial - sum of all successful withdrawals (MUST be exact)
+4. **No Race Conditions**: All requests see the correct balance after previous requests complete
+5. **Concurrent Users**: Different users can process concurrently without blocking
 
 ### Implementation Details
 
@@ -127,14 +146,57 @@ public async Task RequestPayoutAsync_ConcurrentRequests_VerifiesOrderingAndFinal
 }
 ```
 
-### Alternative Approach (If Ordering Cannot Be Guaranteed)
+### Implementation Requirement: User-Specific Locking
 
-If the current implementation doesn't guarantee ordering due to race conditions, the test should:
+**MANDATORY**: The service MUST implement user-specific locking before this test can pass correctly.
 
-1. Verify thread safety (no crashes, no exceptions)
-2. Verify final balance is valid (non-negative, within expected range)
-3. Verify that the sum of successful withdrawals + final balance = initial balance
-4. Document the race condition behavior
+**Implementation Pattern**:
+
+```csharp
+public class EwaPayoutService
+{
+    // User-specific locks: ConcurrentDictionary of SemaphoreSlim (1 permit = sequential processing)
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> _userLocks = new();
+    
+    public async Task<PayoutResult> RequestPayoutAsync(int userId, decimal amount)
+    {
+        // Get or create semaphore for this user (1 permit = only one operation at a time)
+        var userLock = _userLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        
+        // Acquire lock (wait if another request for this user is in progress)
+        await userLock.WaitAsync();
+        
+        try
+        {
+            // Now we have exclusive access for this user
+            // Read, validate, calculate, and update atomically
+            decimal currentBalance = await _repository.GetBalanceAsync(userId);
+            
+            if (currentBalance < amount)
+            {
+                return new PayoutResult(PayoutStatus.Failed, "Insufficient balance", null);
+            }
+            
+            decimal newBalance = currentBalance - amount;
+            await _repository.UpdateBalanceAsync(userId, newBalance);
+            
+            return new PayoutResult(PayoutStatus.Success, "Payout successful", newBalance);
+        }
+        finally
+        {
+            // Always release the lock
+            userLock.Release();
+        }
+    }
+}
+```
+
+**Why This Is Required**:
+
+1. **Financial Integrity**: Balance calculations must be accurate - race conditions cause incorrect balances
+2. **Sequential Processing**: For the same user, requests must process one at a time
+3. **Correct Final Balance**: Without locking, final balance will be incorrect when concurrent requests occur
+4. **Test Verification**: The test will FAIL if locking is not implemented correctly
 
 ### Files to Modify
 
@@ -195,7 +257,13 @@ If the current implementation doesn't guarantee ordering due to race conditions,
 
 ## Notes
 
-- The current `RequestPayoutAsync` implementation may have race conditions that prevent strict ordering
-- The test should document this behavior if ordering cannot be verified
-- Consider using smaller amounts that sum to ≤ $1000 to ensure all requests can succeed
-- The test will help identify if additional synchronization is needed in the service
+- **CRITICAL**: User-specific locking MUST be implemented in `EwaPayoutService` before this test can pass
+- The test will **FAIL** if race conditions exist - this is intentional to force correct implementation
+- Sequential processing for the same user is **mandatory** for financial integrity
+- Different users can process concurrently (locks are per-user)
+- Consider using amounts that sum to ≤ $1000 to ensure all requests can succeed in test scenarios
+- See `concurrency_evaluation_and_fix_plan.md` for detailed analysis of flaws and solution
+
+## Related Documents
+
+- **`concurrency_evaluation_and_fix_plan.md`**: Detailed evaluation of concurrency flaws and implementation guide

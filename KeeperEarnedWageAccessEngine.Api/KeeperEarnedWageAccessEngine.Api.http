@@ -1,0 +1,6 @@
+@KeeperEarnedWageAccessEngine.Api_HostAddress = http://localhost:5164
+
+GET {{KeeperEarnedWageAccessEngine.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="KeeperEarnedWageAccessEngine.Api.Tests/KeeperEarnedWageAccessEngine.Api.Tests.csproj" />
+  <Project Path="KeeperEarnedWageAccessEngine.Api/KeeperEarnedWageAccessEngine.Api.csproj" />
+  <Project Path="KeeperEarnedWageAccessEngine.Console/KeeperEarnedWageAccessEngine.Console.csproj" />
+  <Project Path="KeeperEarnedWageAccessEngine.Tests/KeeperEarnedWageAccessEngine.Tests.csproj" />
+  <Project Path="KeeperEarnedWageAccessEngine/KeeperEarnedWageAccessEngine.csproj" />
+</Solution>

@@ -243,7 +243,8 @@ This project implements:
 8. ✅ Web API endpoints implemented (GET and PUT for balance)
 9. ✅ API integration tests pass
 10. ✅ Postman collection created for API testing
-11. ✅ Concurrent test verifies ordering and final balance under race conditions
+11. ✅ Comprehensive concurrency test suite (6 tests) verifies user-specific locking, sequential processing, and correct balance calculations
+12. ✅ Concurrency tests organized in dedicated file (`EwaPayoutServiceConcurrencyTests.cs`) for better maintainability
 
 ---
 

@@ -371,6 +371,9 @@ Build a C# Console Application for the Keeper Earned Wage Access (EWA) engine th
 8. ✅ Create Postman collection
 9. ✅ Create documentation
 10. ✅ Verify all requirements are met
+11. ✅ Implement user-specific locking for concurrency control
+12. ✅ Create comprehensive concurrency test suite (6 tests)
+13. ✅ Organize concurrency tests into dedicated file (`EwaPayoutServiceConcurrencyTests.cs`)
 
 ---
 
@@ -381,3 +384,6 @@ Build a C# Console Application for the Keeper Earned Wage Access (EWA) engine th
 - Service method simulates 100ms delay for external payment provider
 - All errors return Failed status with descriptive messages
 - Logging is implemented throughout for monitoring and debugging
+- User-specific locking implemented using `SemaphoreSlim` per user to ensure sequential processing for same user
+- Concurrency tests organized in dedicated file for better maintainability
+- All concurrency tests verify sequential processing, correct final balances, and predictable transaction ordering

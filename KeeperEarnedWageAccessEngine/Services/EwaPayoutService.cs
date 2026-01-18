@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using KeeperEarnedWageAccessEngine.Models;
 using KeeperEarnedWageAccessEngine.Repositories;
@@ -12,6 +13,11 @@ public class EwaPayoutService
 {
     private readonly InMemoryEwaRepository _repository;
     private readonly ILogger<EwaPayoutService> _logger;
+    
+    // User-specific locks: Each user gets their own SemaphoreSlim (1 permit = sequential processing)
+    // This ensures that concurrent requests for the same user are processed sequentially,
+    // while different users can process concurrently without blocking each other.
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> _userLocks = new();
     
     /// <summary>
     /// Initializes a new instance of the <see cref="EwaPayoutService"/> class.
@@ -40,7 +46,7 @@ public class EwaPayoutService
         
         try
         {
-            // Validate input parameters
+            // Validate input parameters (before acquiring lock for better performance)
             if (userId <= 0)
             {
                 _logger.LogWarning("Invalid user ID: {UserId}", userId);
@@ -61,108 +67,125 @@ public class EwaPayoutService
                 );
             }
             
-            // Get current balance
-            decimal currentBalance;
+            // Get or create semaphore for this user (1 permit = only one operation at a time per user)
+            // This ensures sequential processing for concurrent requests targeting the same user
+            var userLock = _userLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            
+            // Acquire lock (wait if another request for this user is in progress)
+            // Different users can process concurrently, but same user operations are serialized
+            await userLock.WaitAsync();
+            
             try
             {
-                currentBalance = await _repository.GetBalanceAsync(userId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error retrieving balance for user {UserId}", userId);
+                // Now we have exclusive access for this user - read, validate, calculate, and update atomically
+                // Get current balance
+                decimal currentBalance;
+                try
+                {
+                    currentBalance = await _repository.GetBalanceAsync(userId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error retrieving balance for user {UserId}", userId);
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        $"An error occurred while retrieving balance for user {userId}. Please try again later.",
+                        null
+                    );
+                }
+                
+                // Check if balance is sufficient
+                if (currentBalance < amount)
+                {
+                    _logger.LogWarning(
+                        "Insufficient balance for user {UserId}. Requested: ${Amount:F2}, Available: ${Balance:F2}",
+                        userId, amount, currentBalance
+                    );
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        $"Insufficient balance. Requested: ${amount:F2}, Available: ${currentBalance:F2}",
+                        null
+                    );
+                }
+                
+                // Calculate new balance
+                decimal newBalance = currentBalance - amount;
+                
+                // Validation: New balance must be less than or equal to current balance (for withdrawals)
+                if (newBalance > currentBalance)
+                {
+                    _logger.LogWarning(
+                        "Invalid balance calculation for user {UserId}. New balance ${NewBalance:F2} cannot be greater than current balance ${CurrentBalance:F2}",
+                        userId, newBalance, currentBalance
+                    );
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        "An error occurred while processing the payout. Please try again.",
+                        null
+                    );
+                }
+                
+                // Validation: New balance cannot be negative
+                if (newBalance < 0)
+                {
+                    _logger.LogWarning(
+                        "Invalid balance calculation for user {UserId}. New balance ${NewBalance:F2} cannot be negative",
+                        userId, newBalance
+                    );
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        "An error occurred while processing the payout. Please try again.",
+                        null
+                    );
+                }
+                
+                // Simulate latency for external payment provider check
+                try
+                {
+                    _logger.LogDebug("Simulating external payment provider check delay...");
+                    await Task.Delay(100);
+                }
+                catch (TaskCanceledException ex)
+                {
+                    _logger.LogWarning(ex, "Payment provider check was cancelled for user {UserId}", userId);
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        "Payment request was cancelled. Please try again.",
+                        null
+                    );
+                }
+                
+                // Update balance (repository performs direct update without validation)
+                try
+                {
+                    await _repository.UpdateBalanceAsync(userId, newBalance);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error updating balance for user {UserId}", userId);
+                    return new PayoutResult(
+                        PayoutStatus.Failed,
+                        $"An error occurred while updating balance for user {userId}. Please contact support.",
+                        null
+                    );
+                }
+                
+                _logger.LogInformation(
+                    "Payout successful for user {UserId}. Amount: ${Amount:F2}, Remaining balance: ${RemainingBalance:F2}",
+                    userId, amount, newBalance
+                );
+                
                 return new PayoutResult(
-                    PayoutStatus.Failed,
-                    $"An error occurred while retrieving balance for user {userId}. Please try again later.",
-                    null
+                    PayoutStatus.Success,
+                    $"Payout of ${amount:F2} processed successfully.",
+                    newBalance
                 );
             }
-            
-            // Check if balance is sufficient
-            if (currentBalance < amount)
+            finally
             {
-                _logger.LogWarning(
-                    "Insufficient balance for user {UserId}. Requested: ${Amount:F2}, Available: ${Balance:F2}",
-                    userId, amount, currentBalance
-                );
-                return new PayoutResult(
-                    PayoutStatus.Failed,
-                    $"Insufficient balance. Requested: ${amount:F2}, Available: ${currentBalance:F2}",
-                    null
-                );
+                // Always release the lock, even if an exception occurs
+                userLock.Release();
             }
-            
-            // Calculate new balance
-            decimal newBalance = currentBalance - amount;
-            
-            // Validation: New balance must be less than or equal to current balance (for withdrawals)
-            if (newBalance > currentBalance)
-            {
-                _logger.LogWarning(
-                    "Invalid balance calculation for user {UserId}. New balance ${NewBalance:F2} cannot be greater than current balance ${CurrentBalance:F2}",
-                    userId, newBalance, currentBalance
-                );
-                return new PayoutResult(
-                    PayoutStatus.Failed,
-                    "An error occurred while processing the payout. Please try again.",
-                    null
-                );
-            }
-            
-            // Validation: New balance cannot be negative
-            if (newBalance < 0)
-            {
-                _logger.LogWarning(
-                    "Invalid balance calculation for user {UserId}. New balance ${NewBalance:F2} cannot be negative",
-                    userId, newBalance
-                );
-                return new PayoutResult(
-                    PayoutStatus.Failed,
-                    "An error occurred while processing the payout. Please try again.",
-                    null
-                );
-            }
-            
-            // Simulate latency for external payment provider check
-            try
-            {
-                _logger.LogDebug("Simulating external payment provider check delay...");
-                await Task.Delay(100);
-            }
-            catch (TaskCanceledException ex)
-            {
-                _logger.LogWarning(ex, "Payment provider check was cancelled for user {UserId}", userId);
-                return new PayoutResult(
-                    PayoutStatus.Failed,
-                    "Payment request was cancelled. Please try again.",
-                    null
-                );
-            }
-            
-            // Update balance (repository performs direct update without validation)
-            try
-            {
-                await _repository.UpdateBalanceAsync(userId, newBalance);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error updating balance for user {UserId}", userId);
-                return new PayoutResult(
-                    PayoutStatus.Failed,
-                    $"An error occurred while updating balance for user {userId}. Please contact support.",
-                    null
-                );
-            }
-            
-            _logger.LogInformation(
-                "Payout successful for user {UserId}. Amount: ${Amount:F2}, Remaining balance: ${RemainingBalance:F2}",
-                userId, amount, newBalance
-            );
-            
-            return new PayoutResult(
-                PayoutStatus.Success,
-                $"Payout of ${amount:F2} processed successfully.",
-                newBalance
-            );
         }
         catch (Exception ex)
         {

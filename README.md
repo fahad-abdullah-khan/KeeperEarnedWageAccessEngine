@@ -18,6 +18,9 @@ KeeperEarnedWageAccessEngine_CR/
 │   └── Models/
 ├── KeeperEarnedWageAccessEngine.Console/  # Console Application (traditional Main method, logging stack traces)
 ├── KeeperEarnedWageAccessEngine.Tests/    # Unit Tests (using [Collection("Sequential")] and InMemoryEwaRepository.ResetForTesting())
+│   ├── EwaPayoutServiceTests.cs          # Normal, edge, corner, and negative test cases
+│   ├── EwaPayoutServiceConcurrencyTests.cs # Comprehensive concurrency test suite (6 tests)
+│   └── InMemoryEwaRepositoryTests.cs     # Repository-specific tests
 ├── KeeperEarnedWageAccessEngine.Api.Tests/ # API Integration Tests (using WebApplicationFactory)
 ├── doc/                                    # Documentation
 │   └── Postman/                           # Postman collection for API testing
@@ -166,7 +169,10 @@ The test projects include comprehensive tests covering:
 - **Edge Cases**: Zero amounts, negative amounts, exact balance.
 - **Corner Cases**: Large amounts, non-existent users, concurrent requests, and how the system prevents payouts that would result in a zero or negative balance.
 - **Negative Cases**: Invalid inputs, null parameters, exceptions.
-- **Concurrent Tests**: 5 concurrent threads calling `RequestPayoutAsync` for the same user, verifying ordering and final balance.
+- **Concurrent Tests**: Comprehensive concurrency test suite in `EwaPayoutServiceConcurrencyTests.cs`:
+  - 6 concurrency tests verifying user-specific locking, sequential processing, and correct final balances
+  - Tests verify transactions process in predictable array index order for financial visibility
+  - All tests include detailed transaction tables and logging for auditability
 
 **API Integration Tests (`KeeperEarnedWageAccessEngine.Api.Tests`):**
 - **Get Balance**: Valid and invalid user IDs, non-existent users.
@@ -176,7 +182,11 @@ Tests are configured to run sequentially (`[Collection("Sequential")]`) and rese
 
 Run tests with:
 ```bash
+# Run all tests
 dotnet test
+
+# Run only concurrency tests
+dotnet test --filter "FullyQualifiedName~EwaPayoutServiceConcurrencyTests" --verbosity normal
 ```
 
 ---

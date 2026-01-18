@@ -445,17 +445,39 @@ The collection includes:
 
 ### Concurrent Testing
 
-A unit test `RequestPayoutAsync_ConcurrentRequests_VerifiesOrderingAndFinalBalance` simulates 5 concurrent threads calling `RequestPayoutAsync` for the same user simultaneously. This test:
+A comprehensive concurrency test suite is available in `EwaPayoutServiceConcurrencyTests.cs` with 6 tests that verify user-specific locking, sequential processing, and correct balance calculations:
 
-- Verifies that all requests complete
-- Tracks initiation and completion order
-- Validates that the final balance reflects the last update to complete
-- Accounts for race conditions where multiple threads may read the same initial balance before updates are committed
+**Test Suite:**
+1. `RequestPayoutAsync_SingleUser_MultipleBalanceUpdates_ProcessesSequentiallyWithLocking` - Verifies sequential processing with proper locking
+2. `RequestPayoutAsync_ConcurrentRequests_VerifiesOrderingAndFinalBalance` - Verifies ordering and final balance
+3. `RequestPayoutAsync_ConcurrentRequests_SameUser_ProcessesSequentially` - Verifies sequential processing for same user
+4. `RequestPayoutAsync_ConcurrentRequests_ExceedsBalance_SomeFailCorrectly` - Verifies correct failure handling when balance is exceeded
+5. `RequestPayoutAsync_ConcurrentRequests_DifferentUsers_ProcessConcurrently` - Verifies different users can process concurrently
+6. `RequestPayoutAsync_MultipleFinancialTransactions_ProcessesInOrderWithTracking` - Comprehensive test with detailed transaction tracking
+
+**Key Features:**
+- All tests verify user-specific locking ensures sequential processing for the same user
+- Tests verify transactions process in predictable array index order for financial visibility
+- Tests include detailed transaction tables and logging for auditability
+- Tests verify correct final balance calculations (initial - sum of successful withdrawals)
+- Tests verify no race conditions in balance updates
+- Different users can process concurrently without blocking
+
+**Running Concurrency Tests:**
+```bash
+# Run all concurrency tests
+dotnet test --filter "FullyQualifiedName~EwaPayoutServiceConcurrencyTests" --verbosity normal
+
+# Shorter filter pattern
+dotnet test --filter "FullyQualifiedName~ConcurrencyTests" --verbosity normal
+```
 
 **Test Results:**
-- All 5 concurrent requests succeed when total requested amount equals initial balance
-- Final balance reflects the last update to complete (not necessarily the last request sent)
-- Race conditions are properly handled with thread-safe operations
+- All concurrent requests for the same user process sequentially (user-specific locking)
+- Final balance is always correct (initial - sum of successful withdrawals)
+- No race conditions in balance updates
+- Different users can process concurrently without blocking
+- Transactions process in predictable array index order for financial visibility
 
 ---
 
